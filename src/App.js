@@ -344,7 +344,7 @@ export default function App() {
     if (isAnalyzing) return;
     setIsAnalyzing(true);
     setAppState('ANALYZING');
-    
+
     if (mediaData.type === 'video') {
       setLoadingMsg('Extracting clear frames...');
       const formData = new FormData();
@@ -354,46 +354,62 @@ export default function App() {
         const data = await response.json();
         const sharpFrames = data.sharpest_frames;
         setVideoFrames(sharpFrames);
-        
-        if (sharpFrames.length === 0) { 
+
+        if (sharpFrames.length === 0) {
           setIsAnalyzing(false);
-          setAppState('INIT'); 
-          alert("No clear frames found in video."); 
-          return; 
+          setAppState('INIT');
+          alert("No clear frames found in video.");
+          return;
         }
 
-        // --- NEW: GATEKEEPER & GRAD-CAM FOR VIDEOS ---
-        // Convert the clearest frame into a file for the backend
+        // Convert the clearest frame into a file for the backend when online
         const frameRes = await fetch(sharpFrames[0]);
         const frameBlob = await frameRes.blob();
         const frameFile = new File([frameBlob], "video_frame.jpg", { type: "image/jpeg" });
 
-        setLoadingMsg('Verifying Video with AI Gatekeeper...');
-        const gkFormData = new FormData();
-        gkFormData.append("file", frameFile);
-        const gkRes = await fetch("http://localhost:8000/check_gatekeeper/", { method: "POST", body: gkFormData });
-        const gkData = await gkRes.json();
+        let backendAvailable = navigator.onLine;
 
-        if (gkData.is_valid === false) {
-            alert(`❌ Gatekeeper Blocked Video: Non-clinical image, chart, or outdoor video detected.`);
-            setIsAnalyzing(false);
-            setAppState('UPLOAD');
-            return; 
+        if (backendAvailable) {
+          try {
+            setLoadingMsg('Verifying Video with AI Gatekeeper...');
+            const gkFormData = new FormData();
+            gkFormData.append("file", frameFile);
+            const gkRes = await fetch("http://localhost:8000/check_gatekeeper/", { method: "POST", body: gkFormData });
+            if (!gkRes.ok) throw new Error("Gatekeeper HTTP " + gkRes.status);
+            const gkData = await gkRes.json();
+
+            if (gkData.is_valid === false) {
+              alert("❌ Gatekeeper Blocked Video: Non-clinical image, chart, or outdoor video detected.");
+              setIsAnalyzing(false);
+              setAppState('UPLOAD');
+              return;
+            }
+          } catch (gkErr) {
+            console.warn("⚠️ [OFFLINE/BACKEND] Video gatekeeper skipped, using local edge models:", gkErr.message);
+            backendAvailable = false;
+          }
         }
 
-        setLoadingMsg('Generating Explainable AI Heatmap (Grad-CAM)...');
-        const camFormData = new FormData();
-        camFormData.append("file", frameFile);
-        const camRes = await fetch("http://localhost:8000/generate_gradcam/", { method: "POST", body: camFormData });
-        const camData = await camRes.json();
-        if (camData.gradcam_base64) {
-            setGradCamUrl(camData.gradcam_base64);
+        if (backendAvailable) {
+          try {
+            setLoadingMsg('Generating Explainable AI Heatmap (Grad-CAM)...');
+            const camFormData = new FormData();
+            camFormData.append("file", frameFile);
+            const camRes = await fetch("http://localhost:8000/generate_gradcam/", { method: "POST", body: camFormData });
+            if (camRes.ok) {
+              const camData = await camRes.json();
+              if (camData.gradcam_base64) {
+                setGradCamUrl(camData.gradcam_base64);
+              }
+            }
+          } catch (camErr) {
+            console.warn("⚠️ [OFFLINE/BACKEND] Grad-CAM skipped:", camErr.message);
+          }
         }
-        // ----------------------------------------------
-        
-        setLoadingMsg('Running Edge Consensus AI...');
+
+        setLoadingMsg(backendAvailable ? 'Running Edge Consensus AI...' : 'Running Offline Edge Consensus AI...');
         const tStart = performance.now();
-        let cumulative = new Array(CLASSES.length).fill(0); 
+        let cumulative = new Array(CLASSES.length).fill(0);
         let perFrame = [];
 
         for (let frame of sharpFrames) {
@@ -405,7 +421,7 @@ export default function App() {
           });
 
           let tensor = tf.browser.fromPixels(img).resizeNearestNeighbor([224, 224]).toFloat().div(tf.scalar(127.5)).sub(tf.scalar(1.0)).expandDims();
-          
+
           const mOut = await models.mob.predict(tensor).squeeze().data();
           const oOut = await models.oto.predict(tensor).squeeze().data();
           const dOut = await models.dense.predict(tensor).squeeze().data();
@@ -419,20 +435,24 @@ export default function App() {
             const meta = mapClassMetadata(cls);
             return { id: cls, label: meta.label, score: probs[i] * 100, color: meta.color };
           });
-          bkdn.sort((a,b) => b.score - a.score);
+          bkdn.sort((a, b) => b.score - a.score);
           perFrame.push(bkdn);
-          
+
           for (let i = 0; i < CLASSES.length; i++) { cumulative[i] += probs[i]; }
         }
         const tEnd = performance.now();
         const execMs = Math.max(1, Math.round(tEnd - tStart));
         setInferenceTime(execMs);
         setIsAnalyzing(false);
-        finalizeResults(cumulative.map(s => s / sharpFrames.length), `Analysis based on ${sharpFrames.length} high-fidelity frames with symptom integration (${execMs} ms edge compute).`, perFrame);
-      } catch (err) { 
+        finalizeResults(
+          cumulative.map(s => s / sharpFrames.length),
+          `Analysis based on ${sharpFrames.length} high-fidelity frames with symptom integration (${execMs} ms edge compute${backendAvailable ? "" : " • offline mode"}).`,
+          perFrame
+        );
+      } catch (err) {
         setIsAnalyzing(false);
-        resetApp(); 
-        alert("Backend connection lost."); 
+        resetApp();
+        alert("Backend connection lost.");
       }
     } else {
       setTimeout(async () => {
@@ -440,62 +460,77 @@ export default function App() {
           const imgElement = aiImageRef.current;
           if (!imgElement) throw new Error("Image reference unavailable. Please re-upload.");
 
-          // --- BACKEND AI GATEKEEPER CHECK ---
-          if (mediaData.file) {
-            setLoadingMsg('Verifying with AI Gatekeeper...');
-            const gkFormData = new FormData();
-            gkFormData.append("file", mediaData.file);
+          let usedBackendGatekeeper = false;
 
-            const gkRes = await fetch("http://localhost:8000/check_gatekeeper/", {
-              method: "POST",
-              body: gkFormData
-            });
-            const gkData = await gkRes.json();
-            console.log("🤖 [GATEKEEPER API RESPONSE]:", gkData);
+          // --- BACKEND AI GATEKEEPER CHECK (FALLS BACK TO OFFLINE EDGE INFERENCE IF UNREACHABLE) ---
+          if (mediaData.file && navigator.onLine) {
+            try {
+              setLoadingMsg('Verifying with AI Gatekeeper...');
+              const gkFormData = new FormData();
+              gkFormData.append("file", mediaData.file);
 
-            if (gkData.is_valid === false) {
-              alert(`❌ Gatekeeper Blocked Image: Non-clinical image, chart, or outdoor photo detected. Please upload a valid otoscope scan.`);
-              setIsAnalyzing(false);
-              setAppState('UPLOAD');
-              return; 
+              const gkRes = await fetch("http://localhost:8000/check_gatekeeper/", {
+                method: "POST",
+                body: gkFormData
+              });
+              if (!gkRes.ok) throw new Error("Gatekeeper HTTP " + gkRes.status);
+
+              const gkData = await gkRes.json();
+              console.log("🤖 [GATEKEEPER API RESPONSE]:", gkData);
+
+              if (gkData.is_valid === false) {
+                alert("❌ Gatekeeper Blocked Image: Non-clinical image, chart, or outdoor photo detected. Please upload a valid otoscope scan.");
+                setIsAnalyzing(false);
+                setAppState('UPLOAD');
+                return;
+              }
+              usedBackendGatekeeper = true;
+
+              // --- FETCH EXPLAINABLE GRAD-CAM HEATMAP ---
+              try {
+                setLoadingMsg('Generating Explainable AI Heatmap (Grad-CAM)...');
+                const camFormData = new FormData();
+                camFormData.append("file", mediaData.file);
+                const camRes = await fetch("http://localhost:8000/generate_gradcam/", { method: "POST", body: camFormData });
+                if (camRes.ok) {
+                  const camData = await camRes.json();
+                  if (camData.gradcam_base64) {
+                    setGradCamUrl(camData.gradcam_base64);
+                  }
+                }
+              } catch (camErr) {
+                console.warn("⚠️ [BACKEND] Grad-CAM unavailable, continuing with edge ensemble:", camErr.message);
+              }
+            } catch (gkErr) {
+              console.warn("⚠️ [OFFLINE/BACKEND] Gatekeeper unreachable, running offline edge inference:", gkErr.message);
             }
-
-            // --- FETCH EXPLAINABLE GRAD-CAM HEATMAP ---
-            setLoadingMsg('Generating Explainable AI Heatmap (Grad-CAM)...');
-            const camFormData = new FormData();
-            camFormData.append("file", mediaData.file);
-            const camRes = await fetch("http://localhost:8000/generate_gradcam/", { method: "POST", body: camFormData });
-            const camData = await camRes.json();
-            if (camData.gradcam_base64) {
-              setGradCamUrl(camData.gradcam_base64);
-            }
+          } else if (mediaData.file) {
+            console.log("📴 [OFFLINE] Browser is offline; skipping localhost:8000 gatekeeper and running local ensemble.");
           }
-          
-          // --- CLINICAL TRIPLE-ENSEMBLE INFERENCE ---
-          // --- CLINICAL TRIPLE-ENSEMBLE INFERENCE ---
+
           // --- CLINICAL TRIPLE-ENSEMBLE INFERENCE ---
           setLoadingMsg('Running Triple-Ensemble Consensus...');
-          
-          const tensorStart = performance.now(); // <--- START TIMER ADDED HERE
-          
+
+          const tensorStart = performance.now();
+
           let tensor = tf.browser.fromPixels(imgElement)
             .resizeNearestNeighbor([224, 224])
             .toFloat()
             .div(tf.scalar(127.5))
             .sub(tf.scalar(1.0))
             .expandDims();
-            
-          const tensorEnd = performance.now(); // <--- END TIMER ADDED HERE
+
+          const tensorEnd = performance.now();
           console.log(`⚙️ [LATENCY] Tensor Preprocessing: ${(tensorEnd - tensorStart).toFixed(2)} ms`);
-          
+
           // STRICT EDGE LATENCY TIMING (Only measuring the GPU execution)
           const tStart = performance.now();
           const mOut = await models.mob.predict(tensor).squeeze().data();
           const oOut = await models.oto.predict(tensor).squeeze().data();
           const dOut = await models.dense.predict(tensor).squeeze().data();
           const tEnd = performance.now();
-          
-          tensor.dispose(); 
+
+          tensor.dispose();
           const execMs = Math.max(1, Math.round(tEnd - tStart));
           setInferenceTime(execMs);
 
@@ -504,7 +539,11 @@ export default function App() {
           let probs = applySymptomBoost(calibrated);
 
           setIsAnalyzing(false);
-          finalizeResults(probs, `Consensus verified across 3 network architectures with clinical symptom integration (${execMs} ms edge compute).`, null);
+          finalizeResults(
+            probs,
+            `Consensus verified across 3 network architectures with clinical symptom integration (${execMs} ms edge compute${usedBackendGatekeeper ? "" : " • offline mode"}).`,
+            null
+          );
         } catch (error) {
           console.error("Detailed Inference Error:", error);
           setIsAnalyzing(false);
