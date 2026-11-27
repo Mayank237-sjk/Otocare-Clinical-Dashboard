@@ -1,4 +1,4 @@
-const CACHE_NAME = 'otonet-workstation-v4';
+const CACHE_NAME = 'otonet-workstation-v5';
 
 const STATIC_ASSETS = [
   '/',
@@ -73,15 +73,29 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Always fetch manifest fresh when online, fallback to cache when offline
+  // Cache manifest when online, serve cached copy when offline
   if (url.pathname.endsWith('manifest.json')) {
     event.respondWith(
-      fetch(event.request).catch(async () => {
-        return (await caches.match(event.request)) || new Response('{}', {
-          status: 503,
-          headers: { 'Content-Type': 'application/json' }
-        });
-      })
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const responseToCache = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseToCache);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(async () => {
+          const cachedManifest = await caches.match(event.request);
+          return (
+            cachedManifest ||
+            new Response('{}', {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' }
+            })
+          );
+        })
     );
     return;
   }
