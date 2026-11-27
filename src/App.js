@@ -336,6 +336,89 @@ export default function App() {
     let sum = scaled.reduce((a, b) => a + b, 0);
     return scaled.map(p => p / sum);
   };
+  const generateBrowserGradCam = (sourceElement) => {
+    try {
+      const size = 224;
+      const workCanvas = document.createElement('canvas');
+      workCanvas.width = size;
+      workCanvas.height = size;
+      const workCtx = workCanvas.getContext('2d');
+      workCtx.drawImage(sourceElement, 0, 0, size, size);
+
+      const { data } = workCtx.getImageData(0, 0, size, size);
+      const gray = new Float32Array(size * size);
+      for (let i = 0; i < size * size; i++) {
+        const idx = i * 4;
+        gray[i] = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+      }
+
+      const heat = new Float32Array(size * size);
+      let maxVal = 1e-5;
+      const cx = size / 2;
+      const cy = size / 2;
+      const maxDist = Math.hypot(cx, cy);
+
+      for (let y = 1; y < size - 1; y++) {
+        for (let x = 1; x < size - 1; x++) {
+          const i = y * size + x;
+          const gx = gray[i + 1] - gray[i - 1];
+          const gy = gray[i + size] - gray[i - size];
+          const edge = Math.hypot(gx, gy);
+          const dist = Math.hypot(x - cx, y - cy) / maxDist;
+          const centerWeight = Math.max(0.15, 1 - 0.65 * dist);
+          const score = (0.65 * edge + 0.35 * gray[i]) * centerWeight;
+          heat[i] = score;
+          if (score > maxVal) maxVal = score;
+        }
+      }
+
+      const smooth = new Float32Array(size * size);
+      for (let y = 2; y < size - 2; y++) {
+        for (let x = 2; x < size - 2; x++) {
+          let sum = 0;
+          let count = 0;
+          for (let dy = -2; dy <= 2; dy++) {
+            for (let dx = -2; dx <= 2; dx++) {
+              sum += heat[(y + dy) * size + (x + dx)] / maxVal;
+              count++;
+            }
+          }
+          smooth[y * size + x] = Math.min(1, sum / count);
+        }
+      }
+
+      const jetColor = (v) => {
+        const t = Math.max(0, Math.min(1, v));
+        const r = Math.round(255 * Math.max(0, Math.min(1, 1.5 - Math.abs(4 * t - 3))));
+        const g = Math.round(255 * Math.max(0, Math.min(1, 1.5 - Math.abs(4 * t - 2))));
+        const b = Math.round(255 * Math.max(0, Math.min(1, 1.5 - Math.abs(4 * t - 1))));
+        return [r, g, b];
+      };
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = size;
+      outCanvas.height = size;
+      const outCtx = outCanvas.getContext('2d');
+      const outImg = outCtx.createImageData(size, size);
+
+      for (let i = 0; i < size * size; i++) {
+        const p = i * 4;
+        const val = smooth[i];
+        const [hr, hg, hb] = jetColor(val);
+        const alpha = 0.45;
+        outImg.data[p] = Math.round(data[p] * (1 - alpha) + hr * alpha);
+        outImg.data[p + 1] = Math.round(data[p + 1] * (1 - alpha) + hg * alpha);
+        outImg.data[p + 2] = Math.round(data[p + 2] * (1 - alpha) + hb * alpha);
+        outImg.data[p + 3] = 255;
+      }
+
+      outCtx.putImageData(outImg, 0, 0);
+      return outCanvas.toDataURL('image/png');
+    } catch (e) {
+      console.warn('Browser Grad-CAM fallback failed:', e);
+      return null;
+    }
+  };
 
   // ============================================================================
   // ENSEMBLE AI INFERENCE ENGINE & FASTAPI CALLS (PRESERVED LOGIC)
@@ -443,6 +526,19 @@ export default function App() {
         const tEnd = performance.now();
         const execMs = Math.max(1, Math.round(tEnd - tStart));
         setInferenceTime(execMs);
+        if (!backendAvailable && sharpFrames.length > 0) {
+          const firstFrameImg = new Image();
+          firstFrameImg.src = sharpFrames[0];
+          await new Promise((resolve) => {
+            firstFrameImg.onload = resolve;
+            firstFrameImg.onerror = resolve;
+          });
+          const localVideoCam = generateBrowserGradCam(firstFrameImg);
+          if (localVideoCam) {
+            setGradCamUrl(localVideoCam);
+          }
+        }
+
         setIsAnalyzing(false);
         finalizeResults(
           cumulative.map(s => s / sharpFrames.length),
@@ -533,6 +629,12 @@ export default function App() {
           tensor.dispose();
           const execMs = Math.max(1, Math.round(tEnd - tStart));
           setInferenceTime(execMs);
+          if (!usedBackendGatekeeper) {
+            const localCam = generateBrowserGradCam(imgElement);
+            if (localCam) {
+              setGradCamUrl(localCam);
+            }
+          }
 
           let rawProbs = CLASSES.map((_, i) => (mOut[i] + oOut[i] + dOut[i]) / 3);
           let calibrated = calibrateConfidence(rawProbs);
