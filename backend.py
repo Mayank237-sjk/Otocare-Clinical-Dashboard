@@ -62,71 +62,68 @@ async def check_gatekeeper(file: UploadFile = File(...)):
         contents = await file.read()
         nparr = np.frombuffer(contents, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        
+
         if img is None:
             return {"is_valid": False, "score": 0.0}
 
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         h, w = gray.shape
 
-        # 1. Edge Density Check (BLOCKS OUTDOOR SCENES/TREES)
+        # 1. Edge Density Check (ALLOWS EARWAX & CANAL DETAILS UP TO 0.25)
         edges = cv2.Canny(gray, 100, 200)
         edge_density = np.sum(edges > 0) / (h * w)
         print(f"🔬 [GATEKEEPER] Edge Density: {edge_density:.3f}")
-        
-        if edge_density > 0.05:
+
+        if edge_density > 0.25:
             print("❌ [GATEKEEPER] Blocked: Too many complex structures (Outdoor scene).")
             return {"is_valid": False, "score": 0.15}
 
-        # 2. Structural Variance Check (ALLOWS MATLOGIX GLARE)
+        # 2. Structural Variance Check (ALLOWS MATLOGIX GLARE & REAL EAR SCANS)
         color_variance = np.var(img)
         print(f"🔬 [GATEKEEPER] Image Variance: {color_variance:.1f}")
-        
-        if color_variance > 7500: 
+
+        if color_variance > 7500:
             print("❌ [GATEKEEPER] Blocked: Extreme texture variance detected.")
             return {"is_valid": False, "score": 0.12}
 
-        # 3. Color Profile Check (BLOCKS SKIES/GRASS)
+        # 3. Color Profile Check (BLOCKS COOL/ROOM TONES & HEAVY GREEN/BLUE)
         b, g, r = cv2.split(img)
-        # Added a +10 buffer to allow for the MatLogix camera's LED glare
-        if g.mean() > (r.mean() + 10) or b.mean() > (r.mean() + 10):
-            print("❌ [GATEKEEPER] Blocked: Non-clinical color profile (Too much Green/Blue).")
-            return {"is_valid": False, "score": 0.16}
-            
-        # 4. Tissue Dominance Check (BLOCKS WEBCAMS AND WHITE/GREY ROOMS)
-        # Inside an ear, Red is dominant. Rooms have neutral lighting where R ≈ G ≈ B.
-        b_avg, g_avg, r_avg = b.mean(), g.mean(), r.mean()
+        b_avg, g_avg, r_avg = float(b.mean()), float(g.mean()), float(r.mean())
         print(f"🔬 [GATEKEEPER] RGB Averages: R={r_avg:.1f}, G={g_avg:.1f}, B={b_avg:.1f}")
 
-        # 5. Color Uniformity Check (BLOCKS ROOMS, PEOPLE, MULTIPLE OBJECTS)
-        # An ear canal is a single uniform environment (low color variety).
-        # A room with faces, hair, clothes, and walls has high color variety.
-        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-        hue_std = np.std(hsv[:, :, 0])
-        print(f"🔬 [GATEKEEPER] Color Uniformity (Hue StdDev): {hue_std:.1f}")
-        
-        # An eardrum usually has a Hue StdDev under 25. Rooms easily exceed 40.
-        if hue_std > 75: 
-            print("❌ [GATEKEEPER] Blocked: High color variety (Room/People detected).")
-            return {"is_valid": False, "score": 0.13}
-        
-        # If Red is not at least 20 points higher than Blue, it's a neutral-lit room
-        if r_avg < b_avg -5:
+        if g_avg > (r_avg + 10) or b_avg > (r_avg + 10):
+            print("❌ [GATEKEEPER] Blocked: Non-clinical color profile (Too much Green/Blue).")
+            return {"is_valid": False, "score": 0.16}
+
+        if r_avg < (b_avg - 5):
             print("❌ [GATEKEEPER] Blocked: Lack of tissue dominance (Neutral room lighting).")
             return {"is_valid": False, "score": 0.17}
 
-        # 5. Corner Brightness (ALLOWS CAMERA VIGNETTE, BLOCKS WHITE PAPER)
+        # Blocks cool/room lighting where Blue > Green without strong Red dominance
+        if b_avg > (g_avg + 3) and r_avg < (b_avg + 15):
+            print("❌ [GATEKEEPER] Blocked: Non-otoscopic cool/room color balance.")
+            return {"is_valid": False, "score": 0.18}
+
+        # 4. Color Uniformity Check
+        hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+        hue_std = float(np.std(hsv[:, :, 0]))
+        print(f"🔬 [GATEKEEPER] Color Uniformity (Hue StdDev): {hue_std:.1f}")
+
+        if hue_std > 75:
+            print("❌ [GATEKEEPER] Blocked: High color variety (Room/People detected).")
+            return {"is_valid": False, "score": 0.13}
+
+        # 5. Corner Brightness Check (BLOCKS BRIGHT CORNERS LIKE 99.3 AND 153.2)
         corners = [
             gray[0:15, 0:15].mean(),
-            gray[0:15, w-15:w].mean(),
-            gray[h-15:h, 0:15].mean(),
-            gray[h-15:h, w-15:w].mean()
+            gray[0:15, w - 15:w].mean(),
+            gray[h - 15:h, 0:15].mean(),
+            gray[h - 15:h, w - 15:w].mean(),
         ]
-        avg_corner = sum(corners) / 4
+        avg_corner = float(sum(corners) / 4)
         print(f"🔬 [GATEKEEPER] Corner Brightness: {avg_corner:.1f}")
-        
-        # Raised to 190 to accommodate the MatLogix 168.0 corner glare
-        if avg_corner > 240:
+
+        if avg_corner > 85:
             print("❌ [GATEKEEPER] Blocked: Non-clinical bright background/chart detected.")
             return {"is_valid": False, "score": 0.2}
 
