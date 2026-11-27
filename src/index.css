@@ -1,13 +1,284 @@
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap');
+
+:root {
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  
+  /* Clinical Pathology Palette - Diagnostic Standard Colors */
+  --color-aom: #e11d48;         /* Acute Otitis Media: Clinical Crimson Alert */
+  --color-csom: #f43f5e;        /* Chronic Suppurative Otitis Media: Medical Coral */
+  --color-earwax: #d97706;      /* Cerumen Impaction: Diagnostic High-Visibility Amber */
+  --color-myringo: #ca8a04;     /* Myringosclerosis: Diagnostic Calcification Ochre */
+  --color-normal: #059669;      /* Healthy Tympanic Membrane: Surgical Emerald */
+
+  /* Trustworthy Clinical Blue & Slate Accents */
+  --color-medical-primary: #0284c7;   /* Hospital Sapphire / Sky 600 */
+  --color-medical-secondary: #0369a1; /* Deep Clinical Blue / Sky 700 */
+  --color-medical-accent: #0ea5e9;    /* Crisp Diagnostic Indicator / Sky 500 */
+  --color-medical-teal: #0891b2;      /* Medical Equipment Cyan / Cyan 600 */
+
+  /* Clinical Dark Theme Tokens (Low Glare, PACS Radiology Workstation) */
+  --bg-base: #0a0f1d;
+  --bg-gradient: radial-gradient(circle at 50% 0%, #111d35 0%, #0a0f1d 85%);
+  --text-main: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --panel-bg: rgba(15, 23, 42, 0.75);
+  --panel-border: rgba(51, 65, 85, 0.6);
+  --panel-border-glow: rgba(14, 165, 233, 0.35);
+  --panel-hover-bg: rgba(22, 33, 56, 0.85);
+  --header-bg: rgba(10, 15, 29, 0.9);
+  --input-bg: rgba(15, 23, 42, 0.85);
+  --input-border: rgba(71, 85, 105, 0.5);
+  --shadow-glass: 0 20px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --shadow-glow: 0 0 20px rgba(14, 165, 233, 0.18);
+  --badge-bg: rgba(2, 132, 199, 0.15);
+  --btn-cancel-bg: rgba(51, 65, 85, 0.4);
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+[data-theme='light'] {
+  /* Clinical Light Theme Tokens (Sterile Hospital Laboratory / Daylight) */
+  --bg-base: #f8fafc;
+  --bg-gradient: radial-gradient(circle at 50% 0%, #e2e8f0 0%, #f8fafc 85%);
+  --text-main: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --panel-bg: rgba(255, 255, 255, 0.95);
+  --panel-border: rgba(203, 213, 225, 0.8);
+  --panel-border-glow: rgba(2, 132, 199, 0.4);
+  --panel-hover-bg: #ffffff;
+  --header-bg: rgba(248, 250, 252, 0.92);
+  --input-bg: #ffffff;
+  --input-border: #cbd5e1;
+  --shadow-glass: 0 12px 30px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-glow: 0 0 20px rgba(2, 132, 199, 0.12);
+  --badge-bg: rgba(2, 132, 199, 0.1);
+  --btn-cancel-bg: #e2e8f0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background: var(--bg-base);
+  color: var(--text-main);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.015em;
+  overflow-x: hidden;
+}
+
+/* Custom Clinical Workstation Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.2);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(2, 132, 199, 0.35);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(2, 132, 199, 0.65);
+}
+
+/* Micro-animations & Clinical Keyframes */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 12px rgba(2, 132, 199, 0.2);
+  }
+  50% {
+    box-shadow: 0 0 25px rgba(2, 132, 199, 0.45);
+  }
+}
+
+@keyframes laserSweep {
+  0% {
+    top: 0%;
+    opacity: 0.7;
+  }
+  50% {
+    top: 96%;
+    opacity: 0.95;
+  }
+  100% {
+    top: 0%;
+    opacity: 0.7;
+  }
+}
+
+@keyframes radarSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pingDot {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.95);
+    opacity: 0.8;
+  }
+}
+
+/* Glassmorphism Classes */
+.glass-panel {
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-radius: 18px;
+  box-shadow: var(--shadow-glass);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
+}
+
+.glass-panel:hover {
+  border-color: var(--panel-border-glow);
+}
+
+.glass-panel-accent {
+  position: relative;
+  overflow: hidden;
+}
+
+.glass-panel-accent::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--color-medical-primary), transparent);
+}
+
+/* Tactical HUD Reticle for Webcam / Scans */
+.hud-viewfinder {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #020617;
+  box-shadow: 0 0 30px rgba(0, 0, 0, 0.7);
+}
+
+.hud-corner {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.hud-corner.tl {
+  top: 14px;
+  left: 14px;
+  border-top: 3px solid var(--color-medical-accent);
+  border-left: 3px solid var(--color-medical-accent);
+}
+
+.hud-corner.tr {
+  top: 14px;
+  right: 14px;
+  border-top: 3px solid var(--color-medical-accent);
+  border-right: 3px solid var(--color-medical-accent);
+}
+
+.hud-corner.bl {
+  bottom: 14px;
+  left: 14px;
+  border-bottom: 3px solid var(--color-medical-accent);
+  border-left: 3px solid var(--color-medical-accent);
+}
+
+.hud-corner.br {
+  bottom: 14px;
+  right: 14px;
+  border-bottom: 3px solid var(--color-medical-accent);
+  border-right: 3px solid var(--color-medical-accent);
+}
+
+.hud-crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 40px;
+  pointer-events: none;
+  z-index: 10;
+  opacity: 0.65;
+}
+
+.hud-crosshair::before,
+.hud-crosshair::after {
+  content: '';
+  position: absolute;
+  background: var(--color-medical-accent);
+}
+
+.hud-crosshair::before {
+  top: 19px;
+  left: 0;
+  right: 0;
+  height: 2px;
+}
+
+.hud-crosshair::after {
+  left: 19px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+}
+
+/* Scanline Animation overlay */
+.scanline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, #0ea5e9, transparent);
+  box-shadow: 0 0 12px #0ea5e9, 0 0 4px #fff;
+  z-index: 12;
+  animation: laserSweep 3s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Diagnostic Grad-CAM Color Spectrum Bar */
+.gradcam-spectrum-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: linear-gradient(90deg, #03071e 0%, #001233 25%, #0284c7 50%, #f59e0b 75%, #ef4444 100%);
+  margin-top: 8px;
+  margin-bottom: 4px;
 }

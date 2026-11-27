@@ -1,25 +1,65 @@
 {
-  "short_name": "React App",
-  "name": "Create React App Sample",
+  "short_name": "OTONet AI",
+  "name": "OTONet Clinical Diagnostic Workstation",
+  "description": "Offline-capable edge AI otolaryngology diagnostic screening workstation with Triple-Ensemble consensus and Explainable Grad-CAM.",
   "icons": [
     {
       "src": "favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
+      "sizes": "64x64",
+      "type": "image/x-icon",
+      "purpose": "any"
     },
     {
       "src": "logo192.png",
       "type": "image/png",
-      "sizes": "192x192"
+      "sizes": "192x192",
+      "purpose": "any"
+    },
+    {
+      "src": "logo192-maskable.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "maskable"
     },
     {
       "src": "logo512.png",
       "type": "image/png",
-      "sizes": "512x512"
+      "sizes": "512x512",
+      "purpose": "any"
+    },
+    {
+      "src": "logo512-maskable.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "maskable"
     }
   ],
-  "start_url": ".",
+  "screenshots": [
+    {
+      "src": "screenshot-desktop.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "OTONet Clinical Diagnostic Workstation Desktop Dashboard"
+    },
+    {
+      "src": "screenshot-mobile.png",
+      "sizes": "750x1334",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "OTONet Clinical Diagnostic Workstation Mobile Screening"
+    }
+  ],
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "theme_color": "#000000",
-  "background_color": "#ffffff"
+  "orientation": "any",
+  "theme_color": "#070b19",
+  "background_color": "#070b19",
+  "categories": [
+    "medical",
+    "health",
+    "productivity"
+  ],
+  "prefer_related_applications": false
 }

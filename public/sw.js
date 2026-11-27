@@ -1,0 +1,118 @@
+const CACHE_NAME = 'otonet-workstation-v3';
+
+const STATIC_ASSETS = [
+  '/',
+  '/index.html',
+  '/manifest.json',
+  '/favicon.ico',
+  '/logo192.png',
+  '/logo192-maskable.png',
+  '/logo512.png',
+  '/logo512-maskable.png',
+  '/screenshot-desktop.png',
+  '/screenshot-mobile.png',
+  '/models/mobilenetv2/model.json',
+  '/models/otonet/model.json',
+  '/models/densenet121/model.json'
+];
+
+// Install: Cache initial shell and local neural network graphs
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => {
+      // Use individual caching to prevent one missing file from breaking installation
+      return Promise.allSettled(
+        STATIC_ASSETS.map((url) =>
+          cache.add(url).catch((err) => {
+            console.warn(`[PWA SW] Pre-cache skipped for ${url}:`, err.message);
+          })
+        )
+      );
+    })
+  );
+});
+
+// Activate: Clean up old cache versions immediately and claim clients
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((cacheNames) => {
+      return Promise.all(
+        cacheNames
+          .filter((name) => name !== CACHE_NAME)
+          .map((name) => caches.delete(name))
+      );
+    }).then(() => self.clients.claim())
+  );
+});
+
+// Fetch: Network-first for FastAPI backend & dev tools, Cache-first for models and assets
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+
+  // Bypass service worker cache for FastAPI backend endpoints, WebSockets, or dev server HMR
+  if (
+    url.port === '8000' ||
+    url.pathname.includes('/check_gatekeeper') ||
+    url.pathname.includes('/generate_gradcam') ||
+    url.pathname.includes('/extract_frames') ||
+    url.pathname.includes('/preprocess_image') ||
+    url.pathname.includes('hot-update') ||
+    url.pathname.includes('sockjs-node') ||
+    url.pathname.includes('ws') ||
+    url.protocol.startsWith('ws')
+  ) {
+    return;
+  }
+
+  // Only handle GET requests
+  if (event.request.method !== 'GET') {
+    return;
+  }
+
+  // Always fetch manifest fresh in development
+  if (url.pathname.endsWith('manifest.json')) {
+    event.respondWith(
+      fetch(event.request).catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
+  event.respondWith(
+    caches.match(event.request).then((cachedResponse) => {
+      if (cachedResponse) {
+        // Stale-while-revalidate for cached assets
+        fetch(event.request)
+          .then((networkResponse) => {
+            if (networkResponse && networkResponse.status === 200) {
+              caches.open(CACHE_NAME).then((cache) => {
+                cache.put(event.request, networkResponse);
+              });
+            }
+          })
+          .catch(() => {
+            /* offline fallback */
+          });
+        return cachedResponse;
+      }
+
+      return fetch(event.request)
+        .then((networkResponse) => {
+          if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
+            return networkResponse;
+          }
+          const responseToCache = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(event.request, responseToCache);
+          });
+          return networkResponse;
+        })
+        .catch(() => {
+          // If offline and request is HTML document, return index.html
+          if (event.request.headers.get('accept')?.includes('text/html')) {
+            return caches.match('/index.html');
+          }
+        });
+    })
+  );
+});
