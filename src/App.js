@@ -84,9 +84,9 @@ export default function App() {
   const [activeHeatmapTab, setActiveHeatmapTab] = useState('HEATMAP'); // 'HEATMAP' | 'RAW'
   const [inferenceTime, setInferenceTime] = useState(null);
 
-  // PWA Install prompt state
+ // PWA Install prompt state
   const [deferredPrompt, setDeferredPrompt] = useState(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [isInstalled] = useState(false);
   
   // Clinical symptoms
   const [symptoms, setSymptoms] = useState({
