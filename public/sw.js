@@ -1,4 +1,4 @@
-const CACHE_NAME = 'otonet-workstation-v5';
+const CACHE_NAME = 'otonet-workstation-v6';
 
 const STATIC_ASSETS = [
   '/',
@@ -70,6 +70,31 @@ self.addEventListener('fetch', (event) => {
 
   // Only handle GET requests
   if (event.request.method !== 'GET') {
+    return;
+  }
+
+  // Cache Google Fonts when online, return clean empty response when offline so no console errors appear
+  if (url.hostname.includes('fonts.googleapis.com') || url.hostname.includes('fonts.gstatic.com')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request)
+          .then((res) => {
+            if (res && res.status === 200) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+            }
+            return res;
+          })
+          .catch(() => {
+            const isCss = event.request.url.includes('css');
+            return new Response(isCss ? '' : null, {
+              status: 200,
+              headers: { 'Content-Type': isCss ? 'text/css' : 'font/woff2' }
+            });
+          });
+      })
+    );
     return;
   }
 
