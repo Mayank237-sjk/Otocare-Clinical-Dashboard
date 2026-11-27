@@ -347,9 +347,16 @@ export default function App() {
 
       const { data } = workCtx.getImageData(0, 0, size, size);
       const gray = new Float32Array(size * size);
+      const colorness = new Float32Array(size * size);
+
       for (let i = 0; i < size * size; i++) {
         const idx = i * 4;
-        gray[i] = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+        const r = data[idx] / 255;
+        const g = data[idx + 1] / 255;
+        const b = data[idx + 2] / 255;
+        gray[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+        // Highlights reddish/warm tissue differences vs dark/neutral areas
+        colorness[i] = Math.max(0, r - 0.5 * (g + b));
       }
 
       const heat = new Float32Array(size * size);
@@ -365,25 +372,26 @@ export default function App() {
           const gy = gray[i + size] - gray[i - size];
           const edge = Math.hypot(gx, gy);
           const dist = Math.hypot(x - cx, y - cy) / maxDist;
-          const centerWeight = Math.max(0.15, 1 - 0.65 * dist);
-          const score = (0.65 * edge + 0.35 * gray[i]) * centerWeight;
+          const centerFocus = Math.max(0.35, 1 - 0.45 * dist);
+          const score = (edge * 1.4 + colorness[i] * 1.2 + gray[i] * 0.4) * centerFocus;
           heat[i] = score;
           if (score > maxVal) maxVal = score;
         }
       }
 
+      // Light 3x3 smoothing so peaks stay bright (yellow/red) instead of flattening to blue
       const smooth = new Float32Array(size * size);
-      for (let y = 2; y < size - 2; y++) {
-        for (let x = 2; x < size - 2; x++) {
+      for (let y = 1; y < size - 1; y++) {
+        for (let x = 1; x < size - 1; x++) {
           let sum = 0;
-          let count = 0;
-          for (let dy = -2; dy <= 2; dy++) {
-            for (let dx = -2; dx <= 2; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
               sum += heat[(y + dy) * size + (x + dx)] / maxVal;
-              count++;
             }
           }
-          smooth[y * size + x] = Math.min(1, sum / count);
+          // Stretch contrast so hotspots reach warm/red tones
+          const norm = Math.min(1, sum / 9);
+          smooth[y * size + x] = Math.pow(norm, 0.55);
         }
       }
 
@@ -405,7 +413,7 @@ export default function App() {
         const p = i * 4;
         const val = smooth[i];
         const [hr, hg, hb] = jetColor(val);
-        const alpha = 0.45;
+        const alpha = 0.55;
         outImg.data[p] = Math.round(data[p] * (1 - alpha) + hr * alpha);
         outImg.data[p + 1] = Math.round(data[p + 1] * (1 - alpha) + hg * alpha);
         outImg.data[p + 2] = Math.round(data[p + 2] * (1 - alpha) + hb * alpha);
