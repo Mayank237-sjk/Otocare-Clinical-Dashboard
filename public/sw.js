@@ -1,4 +1,4 @@
-const CACHE_NAME = 'otonet-workstation-v3';
+const CACHE_NAME = 'otonet-workstation-v4';
 
 const STATIC_ASSETS = [
   '/',
@@ -36,13 +36,16 @@ self.addEventListener('install', (event) => {
 // Activate: Clean up old cache versions immediately and claim clients
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames
-          .filter((name) => name !== CACHE_NAME)
-          .map((name) => caches.delete(name))
-      );
-    }).then(() => self.clients.claim())
+    caches
+      .keys()
+      .then((cacheNames) => {
+        return Promise.all(
+          cacheNames
+            .filter((name) => name !== CACHE_NAME)
+            .map((name) => caches.delete(name))
+        );
+      })
+      .then(() => self.clients.claim())
   );
 });
 
@@ -70,16 +73,49 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Always fetch manifest fresh in development
+  // Always fetch manifest fresh when online, fallback to cache when offline
   if (url.pathname.endsWith('manifest.json')) {
     event.respondWith(
-      fetch(event.request).catch(() => caches.match(event.request))
+      fetch(event.request).catch(async () => {
+        return (await caches.match(event.request)) || new Response('{}', {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      })
+    );
+    return;
+  }
+
+  // Page navigations: try network first, fallback to cached index.html when offline
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const responseToCache = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put('/index.html', responseToCache);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(async () => {
+          const cachedIndex = await caches.match('/index.html');
+          return (
+            cachedIndex ||
+            (await caches.match('/')) ||
+            new Response('Offline — please reconnect once to cache the workstation.', {
+              status: 503,
+              headers: { 'Content-Type': 'text/plain' }
+            })
+          );
+        })
     );
     return;
   }
 
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
+    caches.match(event.request).then(async (cachedResponse) => {
       if (cachedResponse) {
         // Stale-while-revalidate for cached assets
         fetch(event.request)
@@ -96,23 +132,29 @@ self.addEventListener('fetch', (event) => {
         return cachedResponse;
       }
 
-      return fetch(event.request)
-        .then((networkResponse) => {
-          if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
-            return networkResponse;
-          }
+      try {
+        const networkResponse = await fetch(event.request);
+        if (
+          networkResponse &&
+          networkResponse.status === 200 &&
+          (networkResponse.type === 'basic' || networkResponse.type === 'cors')
+        ) {
           const responseToCache = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(event.request, responseToCache);
           });
-          return networkResponse;
-        })
-        .catch(() => {
-          // If offline and request is HTML document, return index.html
-          if (event.request.headers.get('accept')?.includes('text/html')) {
-            return caches.match('/index.html');
-          }
-        });
+        }
+        return networkResponse;
+      } catch {
+        // Always return a valid Response object so Chrome never throws a Response conversion error
+        if (event.request.headers.get('accept')?.includes('text/html')) {
+          return (
+            (await caches.match('/index.html')) ||
+            new Response('Offline', { status: 503 })
+          );
+        }
+        return new Response('', { status: 504, statusText: 'Offline' });
+      }
     })
   );
 });
