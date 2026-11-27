@@ -1,4 +1,10 @@
-const CACHE_NAME = 'otonet-workstation-v6';
+const CACHE_NAME = 'otonet-workstation-v7';
+
+const MODEL_JSON_PATHS = [
+  '/models/mobilenetv2/model.json',
+  '/models/otonet/model.json',
+  '/models/densenet121/model.json'
+];
 
 const STATIC_ASSETS = [
   '/',
@@ -11,19 +17,52 @@ const STATIC_ASSETS = [
   '/logo512-maskable.png',
   '/screenshot-desktop.png',
   '/screenshot-mobile.png',
-  '/models/mobilenetv2/model.json',
-  '/models/otonet/model.json',
-  '/models/densenet121/model.json'
+  ...MODEL_JSON_PATHS
 ];
 
-// Install: Cache initial shell and local neural network graphs
+// Install: Pre-cache app shell, React build bundles (asset-manifest.json), and all model .bin shards on first load
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      // Use individual caching to prevent one missing file from breaking installation
+    caches.open(CACHE_NAME).then(async (cache) => {
+      const urlsToCache = new Set(STATIC_ASSETS);
+
+      // 1. Discover and pre-cache React JS & CSS bundles from asset-manifest.json
+      try {
+        const manifestRes = await fetch('/asset-manifest.json', { cache: 'no-store' });
+        if (manifestRes.ok) {
+          const manifest = await manifestRes.json();
+          Object.values(manifest.files || {}).forEach((filePath) => {
+            if (typeof filePath === 'string' && !filePath.endsWith('.map')) {
+              urlsToCache.add(filePath);
+            }
+          });
+        }
+      } catch (err) {
+        console.warn('[PWA SW] Could not fetch asset-manifest.json during install:', err.message);
+      }
+
+      // 2. Discover and pre-cache every .bin weight shard listed inside each model.json
+      for (const modelJsonUrl of MODEL_JSON_PATHS) {
+        try {
+          const modelRes = await fetch(modelJsonUrl, { cache: 'no-store' });
+          if (modelRes.ok) {
+            const modelData = await modelRes.json();
+            const baseDir = modelJsonUrl.substring(0, modelJsonUrl.lastIndexOf('/') + 1);
+            (modelData.weightsManifest || []).forEach((group) => {
+              (group.paths || []).forEach((shardFile) => {
+                urlsToCache.add(baseDir + shardFile);
+              });
+            });
+          }
+        } catch (err) {
+          console.warn(`[PWA SW] Could not inspect weights for ${modelJsonUrl}:`, err.message);
+        }
+      }
+
+      // 3. Cache everything safely so one missing optional icon never breaks installation
       return Promise.allSettled(
-        STATIC_ASSETS.map((url) =>
+        Array.from(urlsToCache).map((url) =>
           cache.add(url).catch((err) => {
             console.warn(`[PWA SW] Pre-cache skipped for ${url}:`, err.message);
           })
@@ -33,7 +72,7 @@ self.addEventListener('install', (event) => {
   );
 });
 
-// Activate: Clean up old cache versions immediately and claim clients
+// Activate: Clean up old cache versions immediately and claim all open tabs
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
@@ -153,10 +192,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // All other static assets, JS/CSS bundles, and model shards: Cache-first + background refresh
   event.respondWith(
-    caches.match(event.request).then(async (cachedResponse) => {
+    caches.match(event.request, { ignoreSearch: true }).then(async (cachedResponse) => {
       if (cachedResponse) {
-        // Stale-while-revalidate for cached assets
         fetch(event.request)
           .then((networkResponse) => {
             if (networkResponse && networkResponse.status === 200) {
@@ -165,9 +204,7 @@ self.addEventListener('fetch', (event) => {
               });
             }
           })
-          .catch(() => {
-            /* offline fallback */
-          });
+          .catch(() => {});
         return cachedResponse;
       }
 
@@ -185,7 +222,6 @@ self.addEventListener('fetch', (event) => {
         }
         return networkResponse;
       } catch {
-        // Always return a valid Response object so Chrome never throws a Response conversion error
         if (event.request.headers.get('accept')?.includes('text/html')) {
           return (
             (await caches.match('/index.html')) ||
