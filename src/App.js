@@ -436,65 +436,134 @@ export default function App() {
     setIsAnalyzing(true);
     setAppState('ANALYZING');
 
+    const isLocalhost =
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
     if (mediaData.type === 'video') {
-      setLoadingMsg('Extracting clear frames...');
-      const formData = new FormData();
-      formData.append("video", mediaData.file);
+      setLoadingMsg('Extracting clear frames in browser...');
       try {
-        const response = await fetch("http://localhost:8000/extract_frames/", { method: "POST", body: formData });
-        const data = await response.json();
-        const sharpFrames = data.sharpest_frames;
+        const videoEl = document.createElement('video');
+        videoEl.src = mediaData.url;
+        videoEl.muted = true;
+        videoEl.playsInline = true;
+
+        await new Promise((resolve, reject) => {
+          videoEl.onloadedmetadata = resolve;
+          videoEl.onerror = () => reject(new Error('Could not load video file.'));
+        });
+
+        const duration = videoEl.duration || 1;
+        const NUM_OUTPUT_FRAMES = 5;
+        const chunkDuration = duration / NUM_OUTPUT_FRAMES;
+        const canvas = document.createElement('canvas');
+        canvas.width = 224;
+        canvas.height = 224;
+        const ctx = canvas.getContext('2d');
+
+        const getSharpness = () => {
+          const { data } = ctx.getImageData(56, 56, 112, 112);
+          const gray = new Float32Array(112 * 112);
+          for (let i = 0; i < 112 * 112; i++) {
+            const p = i * 4;
+            gray[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+          }
+          let sum = 0;
+          let sumSq = 0;
+          let count = 0;
+          for (let y = 1; y < 111; y++) {
+            for (let x = 1; x < 111; x++) {
+              const i = y * 112 + x;
+              const lap =
+                4 * gray[i] -
+                gray[i - 1] -
+                gray[i + 1] -
+                gray[i - 112] -
+                gray[i + 112];
+              sum += lap;
+              sumSq += lap * lap;
+              count++;
+            }
+          }
+          const mean = sum / count;
+          return sumSq / count - mean * mean;
+        };
+
+        const sharpFrames = [];
+        for (let c = 0; c < NUM_OUTPUT_FRAMES; c++) {
+          let bestScore = -1;
+          let bestDataUrl = null;
+
+          for (let s = 0; s < 3; s++) {
+            const seekTime = Math.min(
+              duration - 0.05,
+              c * chunkDuration + (s + 0.5) * (chunkDuration / 3)
+            );
+            videoEl.currentTime = Math.max(0, seekTime);
+            await new Promise((resolve) => {
+              videoEl.onseeked = resolve;
+            });
+            ctx.drawImage(videoEl, 0, 0, 224, 224);
+            const score = getSharpness();
+            if (score > bestScore) {
+              bestScore = score;
+              bestDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+            }
+          }
+
+          if (bestDataUrl) sharpFrames.push(bestDataUrl);
+        }
+
         setVideoFrames(sharpFrames);
 
         if (sharpFrames.length === 0) {
           setIsAnalyzing(false);
           setAppState('INIT');
-          alert("No clear frames found in video.");
+          alert('No clear frames found in video.');
           return;
         }
 
-        // Convert the clearest frame into a file for the backend when online
-        const frameRes = await fetch(sharpFrames[0]);
-        const frameBlob = await frameRes.blob();
-        const frameFile = new File([frameBlob], "video_frame.jpg", { type: "image/jpeg" });
-
-        let backendAvailable = navigator.onLine;
+        let backendAvailable = isLocalhost && navigator.onLine;
 
         if (backendAvailable) {
           try {
+            const frameRes = await fetch(sharpFrames[0]);
+            const frameBlob = await frameRes.blob();
+            const frameFile = new File([frameBlob], 'video_frame.jpg', { type: 'image/jpeg' });
+
             setLoadingMsg('Verifying Video with AI Gatekeeper...');
             const gkFormData = new FormData();
-            gkFormData.append("file", frameFile);
-            const gkRes = await fetch("http://localhost:8000/check_gatekeeper/", { method: "POST", body: gkFormData });
-            if (!gkRes.ok) throw new Error("Gatekeeper HTTP " + gkRes.status);
+            gkFormData.append('file', frameFile);
+            const gkRes = await fetch('http://localhost:8000/check_gatekeeper/', {
+              method: 'POST',
+              body: gkFormData
+            });
+            if (!gkRes.ok) throw new Error('Gatekeeper HTTP ' + gkRes.status);
             const gkData = await gkRes.json();
 
             if (gkData.is_valid === false) {
-              alert("❌ Gatekeeper Blocked Video: Non-clinical image, chart, or outdoor video detected.");
+              alert('❌ Gatekeeper Blocked Video: Non-clinical image, chart, or outdoor video detected.');
               setIsAnalyzing(false);
               setAppState('UPLOAD');
               return;
             }
-          } catch (gkErr) {
-            console.warn("⚠️ [OFFLINE/BACKEND] Video gatekeeper skipped, using local edge models:", gkErr.message);
-            backendAvailable = false;
-          }
-        }
 
-        if (backendAvailable) {
-          try {
             setLoadingMsg('Generating Explainable AI Heatmap (Grad-CAM)...');
             const camFormData = new FormData();
-            camFormData.append("file", frameFile);
-            const camRes = await fetch("http://localhost:8000/generate_gradcam/", { method: "POST", body: camFormData });
+            camFormData.append('file', frameFile);
+            const camRes = await fetch('http://localhost:8000/generate_gradcam/', {
+              method: 'POST',
+              body: camFormData
+            });
             if (camRes.ok) {
               const camData = await camRes.json();
               if (camData.gradcam_base64) {
                 setGradCamUrl(camData.gradcam_base64);
               }
             }
-          } catch (camErr) {
-            console.warn("⚠️ [OFFLINE/BACKEND] Grad-CAM skipped:", camErr.message);
+          } catch (gkErr) {
+            console.warn('⚠️ [OFFLINE/BACKEND] Video backend check skipped, using local edge models:', gkErr.message);
+            backendAvailable = false;
           }
         }
 
@@ -507,11 +576,16 @@ export default function App() {
           const img = new Image();
           await new Promise((resolve, reject) => {
             img.onload = resolve;
-            img.onerror = () => reject(new Error("Failed to load video frame."));
+            img.onerror = () => reject(new Error('Failed to load video frame.'));
             img.src = frame;
           });
 
-          let tensor = tf.browser.fromPixels(img).resizeNearestNeighbor([224, 224]).toFloat().div(tf.scalar(127.5)).sub(tf.scalar(1.0)).expandDims();
+          let tensor = tf.browser.fromPixels(img)
+            .resizeNearestNeighbor([224, 224])
+            .toFloat()
+            .div(tf.scalar(127.5))
+            .sub(tf.scalar(1.0))
+            .expandDims();
 
           const mOut = await models.mob.predict(tensor).squeeze().data();
           const oOut = await models.oto.predict(tensor).squeeze().data();
@@ -529,11 +603,15 @@ export default function App() {
           bkdn.sort((a, b) => b.score - a.score);
           perFrame.push(bkdn);
 
-          for (let i = 0; i < CLASSES.length; i++) { cumulative[i] += probs[i]; }
+          for (let i = 0; i < CLASSES.length; i++) {
+            cumulative[i] += probs[i];
+          }
         }
+
         const tEnd = performance.now();
         const execMs = Math.max(1, Math.round(tEnd - tStart));
         setInferenceTime(execMs);
+
         if (!backendAvailable && sharpFrames.length > 0) {
           const firstFrameImg = new Image();
           firstFrameImg.src = sharpFrames[0];
@@ -550,40 +628,40 @@ export default function App() {
         setIsAnalyzing(false);
         finalizeResults(
           cumulative.map(s => s / sharpFrames.length),
-          `Analysis based on ${sharpFrames.length} high-fidelity frames with symptom integration (${execMs} ms edge compute${backendAvailable ? "" : " • offline mode"}).`,
+          `Analysis based on ${sharpFrames.length} high-fidelity frames with symptom integration (${execMs} ms edge compute${backendAvailable ? '' : ' • offline mode'}).`,
           perFrame
         );
       } catch (err) {
         setIsAnalyzing(false);
         resetApp();
-        alert("Backend connection lost.");
+        alert('Video processing error: ' + err.message);
       }
     } else {
       setTimeout(async () => {
         try {
           const imgElement = aiImageRef.current;
-          if (!imgElement) throw new Error("Image reference unavailable. Please re-upload.");
+          if (!imgElement) throw new Error('Image reference unavailable. Please re-upload.');
 
           let usedBackendGatekeeper = false;
 
-          // --- BACKEND AI GATEKEEPER CHECK (FALLS BACK TO OFFLINE EDGE INFERENCE IF UNREACHABLE) ---
-          if (mediaData.file && navigator.onLine) {
+          // --- BACKEND AI GATEKEEPER CHECK (ONLY ON LOCALHOST WHEN ONLINE; FALLS BACK TO OFFLINE EDGE INFERENCE) ---
+          if (mediaData.file && isLocalhost && navigator.onLine) {
             try {
               setLoadingMsg('Verifying with AI Gatekeeper...');
               const gkFormData = new FormData();
-              gkFormData.append("file", mediaData.file);
+              gkFormData.append('file', mediaData.file);
 
-              const gkRes = await fetch("http://localhost:8000/check_gatekeeper/", {
-                method: "POST",
+              const gkRes = await fetch('http://localhost:8000/check_gatekeeper/', {
+                method: 'POST',
                 body: gkFormData
               });
-              if (!gkRes.ok) throw new Error("Gatekeeper HTTP " + gkRes.status);
+              if (!gkRes.ok) throw new Error('Gatekeeper HTTP ' + gkRes.status);
 
               const gkData = await gkRes.json();
-              console.log("🤖 [GATEKEEPER API RESPONSE]:", gkData);
+              console.log('🤖 [GATEKEEPER API RESPONSE]:', gkData);
 
               if (gkData.is_valid === false) {
-                alert("❌ Gatekeeper Blocked Image: Non-clinical image, chart, or outdoor photo detected. Please upload a valid otoscope scan.");
+                alert('❌ Gatekeeper Blocked Image: Non-clinical image, chart, or outdoor photo detected. Please upload a valid otoscope scan.');
                 setIsAnalyzing(false);
                 setAppState('UPLOAD');
                 return;
@@ -594,8 +672,11 @@ export default function App() {
               try {
                 setLoadingMsg('Generating Explainable AI Heatmap (Grad-CAM)...');
                 const camFormData = new FormData();
-                camFormData.append("file", mediaData.file);
-                const camRes = await fetch("http://localhost:8000/generate_gradcam/", { method: "POST", body: camFormData });
+                camFormData.append('file', mediaData.file);
+                const camRes = await fetch('http://localhost:8000/generate_gradcam/', {
+                  method: 'POST',
+                  body: camFormData
+                });
                 if (camRes.ok) {
                   const camData = await camRes.json();
                   if (camData.gradcam_base64) {
@@ -603,13 +684,13 @@ export default function App() {
                   }
                 }
               } catch (camErr) {
-                console.warn("⚠️ [BACKEND] Grad-CAM unavailable, continuing with edge ensemble:", camErr.message);
+                console.warn('⚠️ [BACKEND] Grad-CAM unavailable, continuing with edge ensemble:', camErr.message);
               }
             } catch (gkErr) {
-              console.warn("⚠️ [OFFLINE/BACKEND] Gatekeeper unreachable, running offline edge inference:", gkErr.message);
+              console.warn('⚠️ [OFFLINE/BACKEND] Gatekeeper unreachable, running offline edge inference:', gkErr.message);
             }
           } else if (mediaData.file) {
-            console.log("📴 [OFFLINE] Browser is offline; skipping localhost:8000 gatekeeper and running local ensemble.");
+            console.log('📴 [OFFLINE/HOSTED] Running local ensemble without localhost:8000.');
           }
 
           // --- CLINICAL TRIPLE-ENSEMBLE INFERENCE ---
@@ -651,14 +732,14 @@ export default function App() {
           setIsAnalyzing(false);
           finalizeResults(
             probs,
-            `Consensus verified across 3 network architectures with clinical symptom integration (${execMs} ms edge compute${usedBackendGatekeeper ? "" : " • offline mode"}).`,
+            `Consensus verified across 3 network architectures with clinical symptom integration (${execMs} ms edge compute${usedBackendGatekeeper ? '' : ' • offline mode'}).`,
             null
           );
         } catch (error) {
-          console.error("Detailed Inference Error:", error);
+          console.error('Detailed Inference Error:', error);
           setIsAnalyzing(false);
           resetApp();
-          alert("Inference Error: " + error.message);
+          alert('Inference Error: ' + error.message);
         }
       }, 500);
     }
